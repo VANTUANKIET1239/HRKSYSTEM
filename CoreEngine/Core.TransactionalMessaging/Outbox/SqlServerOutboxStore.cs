@@ -1,5 +1,4 @@
-using System.Data;
-using System.Data.Common;
+using Core.Persistence.SqlExecutor;
 using Core.TransactionalMessaging.Configuration;
 using Core.TransactionalMessaging.Entities;
 using Core.TransactionalMessaging.Persistence;
@@ -12,86 +11,75 @@ public sealed class SqlServerOutboxStore<TDbContext> : IOutboxStore
     where TDbContext : DbContext
 {
     private readonly TDbContext _db;
+    private readonly ISqlExecutor _sql;
     private readonly string _qualifiedTable;
 
     public SqlServerOutboxStore(TDbContext db)
     {
         _db = db;
+        _sql = new SqlExecutor(db);
         _qualifiedTable = SqlIdentifier.FromEntity<OutboxMessage>(db);
     }
 
-    public async Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
+    public Task<IReadOnlyList<OutboxMessage>> ClaimAsync(
         int batchSize,
         string lockToken,
         int leaseSeconds,
         CancellationToken ct)
     {
-        var result = new List<OutboxMessage>();
-        var strategy = _db.Database.CreateExecutionStrategy();
-        await strategy.ExecuteAsync(async () =>
-        {
-            result.Clear();
-            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
-            var connection = _db.Database.GetDbConnection();
-            if (connection.State != ConnectionState.Open)
-            {
-                await connection.OpenAsync(ct);
-            }
-
-            await using var command = connection.CreateCommand();
-            command.Transaction = transaction.GetDbTransaction();
-            command.CommandText = $"""
-                ;WITH Claimable AS
-                (
-                    SELECT TOP (@BatchSize) *
-                    FROM {_qualifiedTable} WITH (UPDLOCK, READPAST, ROWLOCK, READCOMMITTEDLOCK)
-                    WHERE
+        var sql = $"""
+            ;WITH Claimable AS
+            (
+                SELECT TOP (@BatchSize) *
+                FROM {_qualifiedTable} WITH (UPDLOCK, READPAST, ROWLOCK, READCOMMITTEDLOCK)
+                WHERE
+                    (
+                        Status = @Pending
+                        OR
                         (
-                            Status = @Pending
-                            OR
+                            Status = @Processing
+                            AND
                             (
-                                Status = @Processing
-                                AND
-                                (
-                                    LockedUntil < SYSUTCDATETIME()
-                                    OR LockToken = @LockToken
-                                )
+                                LockedUntil < SYSUTCDATETIME()
+                                OR LockToken = @LockToken
                             )
                         )
-                        AND (NextAttemptAt IS NULL OR NextAttemptAt <= SYSUTCDATETIME())
-                    ORDER BY CreatedAt, Id
-                )
-                UPDATE Claimable
-                SET
-                    Status = @Processing,
-                    LockToken = @LockToken,
-                    LockedUntil = DATEADD(SECOND, @LeaseSeconds, SYSUTCDATETIME())
-                OUTPUT
-                    inserted.Id, inserted.EventName, inserted.EventVersion,
-                    inserted.PublisherName, inserted.RoutingKey, inserted.Payload,
-                    inserted.Status, inserted.RetryCount, inserted.CreatedAt,
-                    inserted.NextAttemptAt, inserted.LastAttemptAt, inserted.PublishedAt,
-                    inserted.LockToken, inserted.LockedUntil, inserted.LastError,
-                    inserted.PartitionKey, inserted.Sequence,
-                    inserted.CorrelationId, inserted.TraceParent, inserted.TraceState;
-                """;
-            AddParameter(command, "@BatchSize", Math.Max(1, batchSize));
-            AddParameter(command, "@Pending", (byte)OutboxStatus.Pending);
-            AddParameter(command, "@Processing", (byte)OutboxStatus.Processing);
-            AddParameter(command, "@LockToken", lockToken);
-            AddParameter(command, "@LeaseSeconds", Math.Max(1, leaseSeconds));
+                    )
+                    AND (NextAttemptAt IS NULL OR NextAttemptAt <= SYSUTCDATETIME())
+                ORDER BY CreatedAt, Id
+            )
+            UPDATE Claimable
+            SET
+                Status = @Processing,
+                LockToken = @LockToken,
+                LockedUntil = DATEADD(SECOND, @LeaseSeconds, SYSUTCDATETIME())
+            OUTPUT
+                inserted.Id, inserted.EventName, inserted.EventVersion,
+                inserted.PublisherName, inserted.RoutingKey, inserted.Payload,
+                inserted.Status, inserted.RetryCount, inserted.CreatedAt,
+                inserted.NextAttemptAt, inserted.LastAttemptAt, inserted.PublishedAt,
+                inserted.LockToken, inserted.LockedUntil, inserted.LastError,
+                inserted.PartitionKey, inserted.Sequence,
+                inserted.CorrelationId, inserted.TraceParent, inserted.TraceState;
+            """;
+        var parameters = new
+        {
+            BatchSize = Math.Max(1, batchSize),
+            Pending = (byte)OutboxStatus.Pending,
+            Processing = (byte)OutboxStatus.Processing,
+            LockToken = lockToken,
+            LeaseSeconds = Math.Max(1, leaseSeconds)
+        };
 
-            await using var reader = await command.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-            {
-                result.Add(Map(reader));
-            }
-
-            await reader.CloseAsync();
-            await transaction.CommitAsync(ct);
-        });
-
-        return result;
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async token =>
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync(token);
+            var rows = await _sql.QueryAsync<OutboxMessage>(sql, parameters, token);
+            var messages = rows as IReadOnlyList<OutboxMessage> ?? rows.ToList();
+            await transaction.CommitAsync(token);
+            return messages;
+        }, ct);
     }
 
     public Task<int> MarkPublishedAsync(Guid id, string lockToken, CancellationToken ct)
@@ -106,13 +94,13 @@ public sealed class SqlServerOutboxStore<TDbContext> : IOutboxStore
               AND LockToken = @LockToken;
             """;
 
-        return ExecuteNonQueryAsync(
-            sql,
-            ct,
-            ("@Status", (byte)OutboxStatus.Published),
-            ("@Id", id),
-            ("@Processing", (byte)OutboxStatus.Processing),
-            ("@LockToken", lockToken));
+        return _sql.ExecuteAsync(sql, new
+        {
+            Status = (byte)OutboxStatus.Published,
+            Id = id,
+            Processing = (byte)OutboxStatus.Processing,
+            LockToken = lockToken
+        }, ct);
     }
 
     public Task<int> MarkFailedAttemptAsync(
@@ -141,16 +129,16 @@ public sealed class SqlServerOutboxStore<TDbContext> : IOutboxStore
               AND LockToken = @LockToken;
             """;
 
-        return ExecuteNonQueryAsync(
-            sql,
-            ct,
-            ("@Status", (byte)status),
-            ("@RetryCount", nextRetryCount),
-            ("@NextAttemptAt", (object?)nextAttemptAt ?? DBNull.Value),
-            ("@LastError", error),
-            ("@Id", message.Id),
-            ("@Processing", (byte)OutboxStatus.Processing),
-            ("@LockToken", lockToken));
+        return _sql.ExecuteAsync(sql, new
+        {
+            Status = (byte)status,
+            RetryCount = nextRetryCount,
+            NextAttemptAt = nextAttemptAt,
+            LastError = error,
+            message.Id,
+            Processing = (byte)OutboxStatus.Processing,
+            LockToken = lockToken
+        }, ct);
     }
 
     private static int ResolveDelay(IReadOnlyList<int> delays, int attemptIndex)
@@ -168,57 +156,4 @@ public sealed class SqlServerOutboxStore<TDbContext> : IOutboxStore
         var length = Math.Max(1, maxLength);
         return value.Length <= length ? value : value[..length];
     }
-
-    private static void AddParameter(DbCommand command, string name, object value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value;
-        command.Parameters.Add(parameter);
-    }
-
-    private async Task<int> ExecuteNonQueryAsync(
-        string sql,
-        CancellationToken ct,
-        params (string Name, object Value)[] parameters)
-    {
-        var connection = _db.Database.GetDbConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync(ct);
-        }
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        foreach (var (name, value) in parameters)
-        {
-            AddParameter(command, name, value);
-        }
-
-        return await command.ExecuteNonQueryAsync(ct);
-    }
-
-    private static OutboxMessage Map(DbDataReader reader) => new()
-    {
-        Id = reader.GetGuid(0),
-        EventName = reader.GetString(1),
-        EventVersion = reader.GetInt32(2),
-        PublisherName = reader.GetString(3),
-        RoutingKey = reader.GetString(4),
-        Payload = reader.GetString(5),
-        Status = (OutboxStatus)reader.GetByte(6),
-        RetryCount = reader.GetInt32(7),
-        CreatedAt = reader.GetDateTime(8),
-        NextAttemptAt = reader.IsDBNull(9) ? null : reader.GetDateTime(9),
-        LastAttemptAt = reader.IsDBNull(10) ? null : reader.GetDateTime(10),
-        PublishedAt = reader.IsDBNull(11) ? null : reader.GetDateTime(11),
-        LockToken = reader.IsDBNull(12) ? null : reader.GetString(12),
-        LockedUntil = reader.IsDBNull(13) ? null : reader.GetDateTime(13),
-        LastError = reader.IsDBNull(14) ? null : reader.GetString(14),
-        PartitionKey = reader.IsDBNull(15) ? null : reader.GetString(15),
-        Sequence = reader.IsDBNull(16) ? null : reader.GetInt64(16),
-        CorrelationId = reader.IsDBNull(17) ? null : reader.GetString(17),
-        TraceParent = reader.IsDBNull(18) ? null : reader.GetString(18),
-        TraceState = reader.IsDBNull(19) ? null : reader.GetString(19)
-    };
 }

@@ -1,8 +1,7 @@
-using System.Data;
+using Core.Persistence.SqlExecutor;
 using Core.TransactionalMessaging.Entities;
 using Core.TransactionalMessaging.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Core.TransactionalMessaging.Inbox;
 
@@ -10,11 +9,13 @@ public sealed class SqlServerInboxStore<TDbContext> : IInboxStore
     where TDbContext : DbContext
 {
     private readonly TDbContext _db;
+    private readonly ISqlExecutor _sql;
     private readonly string _qualifiedTable;
 
     public SqlServerInboxStore(TDbContext db)
     {
         _db = db;
+        _sql = new SqlExecutor(db);
         _qualifiedTable = SqlIdentifier.FromEntity<InboxMessage>(db);
     }
 
@@ -29,15 +30,7 @@ public sealed class SqlServerInboxStore<TDbContext> : IInboxStore
                 "Inbox reservation must run inside the same transaction as the business operation.");
         }
 
-        var connection = _db.Database.GetDbConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync(ct);
-        }
-
-        await using var command = connection.CreateCommand();
-        command.Transaction = _db.Database.CurrentTransaction.GetDbTransaction();
-        command.CommandText = $"""
+        var sql = $"""
             INSERT INTO {_qualifiedTable} (ConsumerName, MessageId, ProcessedAt)
             SELECT @ConsumerName, @MessageId, SYSUTCDATETIME()
             WHERE NOT EXISTS
@@ -48,40 +41,20 @@ public sealed class SqlServerInboxStore<TDbContext> : IInboxStore
                   AND MessageId = @MessageId
             );
             """;
-        AddParameter(command, "@ConsumerName", consumerName);
-        AddParameter(command, "@MessageId",  messageId);
 
-        return await command.ExecuteNonQueryAsync(ct) == 1;
+        return await _sql.ExecuteAsync(sql, new { ConsumerName = consumerName, MessageId = messageId }, ct) == 1;
     }
 
-    public async Task<int> DeleteExpiredAsync(
+    public Task<int> DeleteExpiredAsync(
         DateTime olderThanUtc,
         int batchSize,
         CancellationToken ct = default)
     {
-        var connection = _db.Database.GetDbConnection();
-        if (connection.State != ConnectionState.Open)
-        {
-            await connection.OpenAsync(ct);
-        }
-
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"""
+        var sql = $"""
             DELETE TOP (@BatchSize)
             FROM {_qualifiedTable} WITH (ROWLOCK, READPAST)
             WHERE ProcessedAt < @OlderThanUtc;
             """;
-        AddParameter(command, "@BatchSize", Math.Max(1, batchSize));
-        AddParameter(command, "@OlderThanUtc", olderThanUtc);
-
-        return await command.ExecuteNonQueryAsync(ct);
-    }
-
-    private static void AddParameter(System.Data.Common.DbCommand command, string name, object value)
-    {
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = name;
-        parameter.Value = value;
-        command.Parameters.Add(parameter);
+        return _sql.ExecuteAsync(sql, new { BatchSize = Math.Max(1, batchSize), OlderThanUtc = olderThanUtc }, ct);
     }
 }
