@@ -51,6 +51,7 @@ services:
       rabbitmq:
         condition: service_healthy
     environment:
+      Database__ConnectionString: "${GAME_DATABASE_CONNECTION:?Set GAME_DATABASE_CONNECTION to the HRK SQL Server connection string}"
       InternalApi__Services__language__BaseAddress: "http://hrk.language:8080"
       Localization__RedisConnectionString: "redis:6379,abortConnect=false,connectTimeout=1000,asyncTimeout=1000"
       Localization__RedisKeyPrefix: "${LOCALIZATION_REDIS_PREFIX:-hrk:dev:i18n:}"
