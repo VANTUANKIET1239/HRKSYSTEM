@@ -64,7 +64,16 @@ public sealed partial class LeaderboardSqlTests(SummonDatabaseFixture database) 
         var profile = await reader.GetProfileAsync(player.Id, default);
         Assert.Equal(hero.Id, Assert.Single(profile.Heroes).Id);
         Assert.Equal(2200, profile.CurrentFormationPower);
-        Assert.Equal(hero.Id, (await reader.GetHeroAsync(player.Id, hero.Id, default)).Id);
+        var publicHero = await reader.GetHeroAsync(player.Id, hero.Id, default);
+        Assert.Equal(hero.Id, publicHero.Id);
+        var critDefinition = await db.AttributeTypes.AsNoTracking().SingleAsync(x => x.Code == "CRIT_RATE");
+        var publicCrit = Assert.Single(publicHero.StatAttributes, x => x.Code == "CRIT_RATE");
+        Assert.Equal(critDefinition.Name, publicCrit.Name);
+        Assert.Equal(critDefinition.IsPercentage, publicCrit.IsPercentage);
+        Assert.Equal(critDefinition.DisplayOrder, publicCrit.DisplayOrder);
+        var configuredSlots = await db.ItemCategories.AsNoTracking().Where(x => x.IsEquipment)
+            .OrderBy(x => x.DisplayOrder).ThenBy(x => x.Id).Select(x => x.Code).ToListAsync();
+        Assert.Equal(configuredSlots, publicHero.EquipmentSlots.Select(x => x.Code));
         await Assert.ThrowsAsync<BusinessException>(() => reader.GetHeroAsync(player.Id, reserve.Id, default));
     }
 

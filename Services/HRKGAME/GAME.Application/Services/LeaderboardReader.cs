@@ -2,6 +2,7 @@ using Core.Common.Errors;
 using Core.Persistence.Repositories;
 using GAME.Application.DTOs;
 using GAME.Application.DTOs.Leaderboard;
+using GAME.Application.Common.Mappings;
 using GAME.Application.Interfaces;
 using GAME.Application.Templates;
 using GAME.Domain.Entities;
@@ -79,13 +80,17 @@ public sealed partial class LeaderboardReader(IUnitOfWork uow, IGameTemplateCata
         Add("ARMOR", hero.Equipment.Armor); Add("BOOTS", hero.Equipment.Boots);
         Add("RING", hero.Equipment.Ring); Add("ARTIFACT", hero.Equipment.Artifact);
         return new(hero.Id, hero.Name, hero.Avatar, hero.RarityCode, hero.Level, hero.Stars, hero.Power,
-            hero.FactionName, hero.ClassName, hero.Stats, hero.Skills, equipment);
+            hero.FactionName, hero.ClassName, hero.Stats, hero.Skills, equipment)
+        {
+            StatAttributes = PublicHeroDisplayMapper.Stats(hero, await templates.GetAllAsync<HrkAttributeType>(ct)),
+            EquipmentSlots = PublicHeroDisplayMapper.Slots(await templates.GetAllAsync<HrkItemCategory>(ct))
+        };
 
         void Add(string slot, InventoryItemDto? item)
         {
             if (item is null) return;
             equipment.Add(new(slot, item.Name, item.ImagePath, item.RarityCode, item.Enhancement, item.Stars,
-                (item.Attributes ?? []).Select(a => new PublicAttributeResponse(a.AttributeCode, a.AttributeName, a.Value, a.IsPercentage)).ToList()));
+                (item.Attributes ?? []).Select(PublicHeroDisplayMapper.EquipmentAttribute).ToList()));
         }
     }
 

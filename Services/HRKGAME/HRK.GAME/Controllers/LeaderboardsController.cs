@@ -30,7 +30,7 @@ public sealed class LeaderboardsController(ICqrsDispatcher dispatcher) : HRKCont
     public async Task<IActionResult> Profile(long playerId, CancellationToken ct) =>
         HrkOk(await dispatcher.QueryAsync(new GetPublicPlayerProfileQuery(playerId), ct));
 
-    /// <summary>Inspects one hero currently placed in the target player's default formation.</summary>
+    /// <summary>Inspects a hero in the default formation, including catalog-driven stat labels and equipment slots.</summary>
     [HttpGet("players/{playerId:long:min(1)}/heroes/{heroId:long:min(1)}")]
     [ProducesResponseType(typeof(BaseResponse<PublicHeroDetailResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

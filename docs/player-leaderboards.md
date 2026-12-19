@@ -115,6 +115,13 @@ Menu `LEADERBOARD` mở modal toàn màn hình với hai tab, phân trang, hạn
 
 `PublicHeroDetailComponent` chỉ hiển thị dữ liệu, không inject service quản lý hoặc phát hành động nâng cấp/thay đồ. `HeroEquipmentPortraitComponent` được dùng chung với màn hình quản lý võ tướng hiện có. Các request danh sách/hồ sơ/tướng cũ bị hủy khi điều hướng để tránh response đến muộn thay nội dung đang xem.
 
+API chi tiết tướng trả thêm `statAttributes` và `equipmentSlots`. Frontend nhận qua `LeaderboardService.hero()` dùng API client chung; component không có danh sách chỉ số/slot cố định và không tạo request metadata riêng:
+
+- `statAttributes`: tên, cờ phần trăm và thứ tự từ `HRK_AttributeTypes`; giá trị lấy từ breakdown của calculator đang dùng cho tướng. Chỉ các chỉ số calculator hỗ trợ được hiển thị; các alias như `PHYSICAL_ATK`/`ATK` được gom về một chỉ số, ưu tiên định nghĩa có mã chuẩn rồi thứ tự/ID. Thêm metadata cho một chỉ số chưa có công thức không tự tạo thêm chỉ số chiến đấu.
+- `equipmentSlots`: danh mục `HRK_ItemCategories` có `IsEquipment=true`, sắp theo `DisplayOrder`, rồi ID; bao gồm slot chưa mặc đồ. Nhãn slot và thứ tự không khai báo trong component.
+- Giá trị phần trăm của `statAttributes` là điểm phần trăm đã tính: `0.5` hiển thị `0.5%`, không bị nhân thành `50%`. Thuộc tính trang bị giữ `value` gốc và thêm `displayValue` do backend chuẩn hóa theo quy ước trang bị hiện có. UI chỉ thêm ký hiệu `%`, không đoán đơn vị theo giá trị.
+- Các trường response cũ được giữ; deploy backend mới trước UI. Không cần migration/seed mới nếu catalog hiện tại đã có dữ liệu chỉ số và danh mục trang bị. Catalog dùng cơ chế template cache hiện có; sau khi chỉnh metadata trong DB, đồng bộ template để các instance lấy cấu hình mới.
+
 Đội hình được xem là đội hình **hiện tại**, không phải snapshot tại thời điểm lập kỷ lục. Kỷ lục và lực chiến hiện tại được hiển thị riêng.
 
 ## Kiểm tra

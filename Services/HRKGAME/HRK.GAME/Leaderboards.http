@@ -15,7 +15,7 @@ Authorization: Bearer {{token}}
 GET {{gateway}}/leaderboards/players/{{playerId}}
 Authorization: Bearer {{token}}
 
-### Inspect one hero in that formation
+### Inspect one hero; response includes statAttributes and equipmentSlots from the template catalog
 GET {{gateway}}/leaderboards/players/{{playerId}}/heroes/{{heroId}}
 Authorization: Bearer {{token}}
 
