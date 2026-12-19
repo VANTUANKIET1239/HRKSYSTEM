@@ -1,12 +1,8 @@
-using GAME.Application.Templates;
-using Core.Persistence.Repositories;
-using GAME.Application.DTOs;
-using GAME.Application.Interfaces;
-using GAME.Domain.Entities;
 using Core.Application.CQRS;
 using Core.Common.Entity.MyCompany.Shared.Responses;
-using GAME.Application.Features.Shared.HeroUpgrade;
+using GAME.Application.DTOs;
 
 namespace GAME.Application.Features.Queries.HeroUpgrade;
 
-public sealed record GetHeroUpgradePreviewQuery(string UserId, long HeroId) : IQuery<BaseResponse<HeroUpgradePreviewDto>>;
+public sealed record GetHeroUpgradePreviewQuery(string UserId, long HeroId, int Levels = 1, int? TargetLevel = null, bool Maximum = false)
+    : IQuery<BaseResponse<HeroUpgradePreviewDto>>;

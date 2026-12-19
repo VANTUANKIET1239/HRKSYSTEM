@@ -100,11 +100,13 @@ namespace GAME.Infrastructure.Data
             modelBuilder.ConfigureScheduling();
             modelBuilder.ConfigureCheckIn();
             GAME.Infrastructure.Data.Configurations.PlayerRankingMapping.ConfigurePlayerRanking(modelBuilder);
+            GAME.Infrastructure.Data.Configurations.HeroDevelopmentMapping.ConfigureHeroDevelopment(modelBuilder);
 
             modelBuilder.Entity<HrkHeroLevelConfig>(entity =>
             {
                 entity.ToTable("HRK_HeroLevelConfigs");
                 entity.HasKey(x => x.Level);
+                entity.Property(x => x.Level).ValueGeneratedNever();
             });
 
             modelBuilder.Entity<HrkPlayerLevelConfig>(entity =>

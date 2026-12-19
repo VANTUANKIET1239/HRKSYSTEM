@@ -1,0 +1,39 @@
+@baseUrl = http://localhost:5000/gateway/dcs-game
+@heroId = 1
+@token = replace-with-access-token
+@previewToken = replace-with-previewToken-from-GET
+@requestId = 6d4c7f79-6064-46fb-91de-2cb2faf54829
+
+### +5 levels, clamped at the configured maximum
+GET {{baseUrl}}/player/heroes/{{heroId}}/upgrade-preview?levels=5
+Authorization: Bearer {{token}}
+
+### Explicit target
+GET {{baseUrl}}/player/heroes/{{heroId}}/upgrade-preview?targetLevel=20
+Authorization: Bearer {{token}}
+
+### Resolve maximum affordable into a concrete nextLevel
+GET {{baseUrl}}/player/heroes/{{heroId}}/upgrade-preview?maximum=true
+Authorization: Bearer {{token}}
+
+### Use nextLevel and previewToken returned above; repeat the same body to retry safely
+POST {{baseUrl}}/player/heroes/{{heroId}}/upgrade
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"requestId":"{{requestId}}","targetLevel":20,"previewToken":"{{previewToken}}"}
+
+### Refund preview: only recorded unsettled level investments
+GET {{baseUrl}}/player/heroes/{{heroId}}/reset-preview
+Authorization: Bearer {{token}}
+
+### Use a new requestId for a new operation and the reset previewToken
+POST {{baseUrl}}/player/heroes/{{heroId}}/reset
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"requestId":"bd713603-a5bc-4cdb-875c-14b705f70784","previewToken":"{{previewToken}}"}
+
+### 404: unknown/other player's hero
+GET {{baseUrl}}/player/heroes/9223372036854775807/reset-preview
+Authorization: Bearer {{token}}

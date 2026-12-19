@@ -216,6 +216,7 @@ namespace HRK.GAME.Configuration
             services.AddScoped<IHeroStatCalculationService, HeroStatCalculationService>();
             services.AddScoped<ICombatPowerService, CombatPowerService>();
             services.AddScoped<IHeroProgressionStatService, HeroProgressionStatService>();
+            services.AddScoped<IHeroDevelopmentService, HeroDevelopmentService>();
         }
 
         private static void AddInventoryServices(IServiceCollection services)

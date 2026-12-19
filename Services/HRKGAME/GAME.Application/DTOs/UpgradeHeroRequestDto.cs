@@ -1,11 +1,4 @@
-using System.Collections.Generic;
+namespace GAME.Application.DTOs;
 
-namespace GAME.Application.DTOs
-{
-
-    public class UpgradeHeroRequestDto
-    {
-        /// <summary>Number of levels to buy. The server caps this at 50.</summary>
-        public int Levels { get; set; } = 1;
-    }
-}
+/// <summary>Confirms a target level; MAX is resolved by preview and never submitted as an open-ended purchase.</summary>
+public sealed record UpgradeHeroRequestDto(Guid RequestId, int TargetLevel, string PreviewToken);
