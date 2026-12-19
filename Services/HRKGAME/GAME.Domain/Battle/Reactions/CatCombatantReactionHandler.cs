@@ -45,20 +45,16 @@ public sealed class CatCombatantReactionHandler : IBattleCombatantReactionHandle
 
         if (hasCompanion)
         {
-            // Must have dealt direct damage in this action
-            var directDamagedEnemyIds = context.ExecutionResult.Events
-                .Where(e => e.EventType == "DAMAGE" &&
-                            e.ActorId == actor.Id &&
-                            e.TargetId.HasValue &&
-                            e.Value > 0)
-                .Select(e => e.TargetId!.Value)
-                .Distinct()
-                .ToList();
-
-            foreach (var targetId in directDamagedEnemyIds)
+            // A companion assists once per action, on the first enemy the host damages.
+            foreach (var hit in context.ExecutionResult.Events)
             {
-                var target = context.Combatants.FirstOrDefault(x => x.Id == targetId && x.IsAlive);
+                if (hit.EventType != BattleCodes.Damage || hit.ActorId != actor.Id ||
+                    hit.TargetId is not { } targetId || hit.Value <= 0)
+                    continue;
+
+                var target = context.Combatants.FirstOrDefault(x => x.Id == targetId && x.Team != actor.Team);
                 if (target == null) continue;
+                if (!target.IsAlive) break;
 
                 // 1. Remove normal Cat Scratch if present (Deep Cat Scratch replaces it)
                 var existingNormal = target.StatusEffects.FirstOrDefault(s =>
@@ -133,6 +129,7 @@ public sealed class CatCombatantReactionHandler : IBattleCombatantReactionHandle
                         PhaseCode = "RECOVERY"
                     });
                 }
+                break;
             }
         }
 

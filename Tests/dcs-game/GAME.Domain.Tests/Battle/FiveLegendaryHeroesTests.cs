@@ -807,7 +807,7 @@ public sealed class FiveLegendaryHeroesTests
     }
 
     [Fact]
-    public void LongLe_Host_With_Cat_Companion_Applies_DeepCatScratch_Replacing_CatScratch()
+    public void LongLe_Host_With_Cat_Companion_Marks_Only_The_First_Damaged_Enemy()
     {
         var ally = CreateHero(3, 0, 2, atk: 200);
         // Add Cat Companion to ally
@@ -832,7 +832,8 @@ public sealed class FiveLegendaryHeroesTests
             IncomingDamageBonusPerStackPercent = 10m
         });
 
-        // Ally attacks enemy
+        var secondEnemy = CreateHero(4, 1, 2, hp: 1000);
+        // The same action damages two enemies. The companion assists only on the first.
         var execResult = new SkillExecutionResult();
         execResult.Events.Add(new PendingBattleEvent
         {
@@ -840,6 +841,13 @@ public sealed class FiveLegendaryHeroesTests
             ActorId = ally.Id,
             TargetId = enemy.Id,
             Value = 150
+        });
+        execResult.Events.Add(new PendingBattleEvent
+        {
+            EventType = "DAMAGE",
+            ActorId = ally.Id,
+            TargetId = secondEnemy.Id,
+            Value = 90
         });
 
         var catReaction = new CatCombatantReactionHandler();
@@ -851,7 +859,7 @@ public sealed class FiveLegendaryHeroesTests
             ActionId = "companion_act",
             Round = 1,
             Turn = 1,
-            Combatants = [ally, enemy],
+            Combatants = [ally, enemy, secondEnemy],
             Random = new Random()
         });
 
@@ -863,6 +871,7 @@ public sealed class FiveLegendaryHeroesTests
         Assert.NotNull(deepScratch);
         Assert.Equal(2, deepScratch.RemainingTurns);
         Assert.Equal(20m, deepScratch.IncomingDamageBonusPerStackPercent);
+        Assert.DoesNotContain(secondEnemy.StatusEffects, status => status.EffectTypeCode == BattleCodes.DeepCatScratch);
     }
 
     #endregion
