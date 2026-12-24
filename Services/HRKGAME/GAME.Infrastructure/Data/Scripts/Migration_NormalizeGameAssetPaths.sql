@@ -86,7 +86,7 @@ BEGIN TRY
     (N'images/dcs-game/skills/quang-vinh-thcs/school-barrier.png', N'images/dcs-game/skill-vfx/quang-vinh-thcs/school-barrier.png'),
     (N'images/dcs-game/skills/nguyen-xam-lon/boss-stamp.png', N'images/dcs-game/skill-vfx/nguyen-xam-lon/boss-stamp.png'),
     (N'images/dcs-game/heroes/default.png', N'images/dcs-game/placeholders/hero.svg'),
-    (N'images/dcs-game/events/tower-banner.png', N'images/dcs-game/backgrounds/tower-banner.svg'),
+    (N'images/dcs-game/events/tower-banner.png', N'images/dcs-game/backgrounds/tower-hq-bg.png'),
     (N'images/dcs-game/items/gold.png', N'images/dcs-game/items/currencies/gold.svg'),
     (N'images/dcs-game/items/diamond.png', N'images/dcs-game/items/currencies/diamond.svg');
 

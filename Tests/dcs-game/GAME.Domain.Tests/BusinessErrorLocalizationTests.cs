@@ -79,6 +79,7 @@ public sealed partial class BusinessErrorLocalizationTests
         store.Data<HrkPlayer>().Add(new() { Id = 1, UserId = "owner", IsActive = true });
         services.AddSingleton<IUnitOfWork>(store);
         services.AddSingleton<IGamePlayerService>(TestGamePlayers.Create(store));
+        services.AddSingleton<IDiamondSpendingService>(RankingTestSupport.Spending(store));
         services.AddSingleton<IGameRequestContext>(new Actor("owner"));
         services.AddCoreApplication(typeof(ExpandInventoryCapacityCommandHandler).Assembly);
         services.AddAuthorization();

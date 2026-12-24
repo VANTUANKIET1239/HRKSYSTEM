@@ -1,0 +1,100 @@
+name: Deploy HRK
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment environment
+        type: choice
+        options: [staging, production]
+        required: true
+      release_run_id:
+        description: Run ID of a successful HRK CI push to master
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.target }}
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: ${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the release CI run
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run_id }}
+        run: |
+          [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]]
+          workflow_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml" --jq '.id')
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN" | jq -er \
+            --arg repository "$GITHUB_REPOSITORY" --argjson workflow_id "$workflow_id" '
+            select(.workflow_id == $workflow_id and .event == "push" and .head_branch == "master"
+              and .conclusion == "success" and .head_repository.full_name == $repository) | .head_sha')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_run_id }}
+          pattern: release-image-*
+          merge-multiple: true
+          path: incoming/images
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.release_run_id }}
+          name: release-frontend
+          path: incoming/frontend
+      - name: Package the reviewed artifacts for Compose
+        run: |
+          test -s incoming/frontend/index.html
+          {
+            printf 'services:\n'
+            for service in apigateway hrk.auth hrk.game hrk.realtime hrk.language hrk.admin hrk.activity; do
+              image=$(cat "incoming/images/$service.txt")
+              [[ "$image" =~ ^ghcr\.io/[a-z0-9./-]+@sha256:[a-f0-9]{64}$ ]]
+              [[ "$image" == "ghcr.io/${GITHUB_REPOSITORY,,}/"* ]]
+              printf '  %s:\n    image: %s\n' "$service" "$image"
+            done
+          } > incoming/images.yaml
+          tar -czf "$RUNNER_TEMP/hrk-release.tar.gz" -C incoming images.yaml frontend
+      - name: Deploy over SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_DIRECTORY: ${{ vars.DEPLOY_DIRECTORY }}
+          HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL || 'http://127.0.0.1:5000/health/ready' }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$DEPLOY_DIRECTORY" =~ ^/[a-zA-Z0-9._/-]+$ ]]
+          [[ "$HEALTH_URL" =~ ^https?://[a-zA-Z0-9._:/-]+$ ]]
+          [[ -n "$SSH_PRIVATE_KEY" && -n "$SSH_KNOWN_HOSTS" ]]
+          umask 077
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/hrk-deploy-key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hrk-known-hosts"
+          options=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/hrk-known-hosts"
+                   -o ConnectTimeout=15 -o IdentitiesOnly=yes -i "$RUNNER_TEMP/hrk-deploy-key")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          remote_dir=$(ssh "${options[@]}" "$target" 'mktemp -d /tmp/hrk-deploy.XXXXXXXXXX')
+          [[ "$remote_dir" =~ ^/tmp/hrk-deploy\.[a-zA-Z0-9]+$ ]]
+          trap 'ssh "${options[@]}" "$target" "rm -f -- $remote_dir/deploy-compose.sh $remote_dir/hrk-release.tar.gz; rmdir -- $remote_dir" || true' EXIT
+          scp "${options[@]}" .github/scripts/deploy-compose.sh "$RUNNER_TEMP/hrk-release.tar.gz" "$target:$remote_dir/"
+          ssh "${options[@]}" "$target" "bash '$remote_dir/deploy-compose.sh' '$DEPLOY_DIRECTORY' '$RELEASE_SHA' '$remote_dir/hrk-release.tar.gz' '$HEALTH_URL'"

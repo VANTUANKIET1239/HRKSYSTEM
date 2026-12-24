@@ -1,0 +1,119 @@
+name: HRK CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Backend (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: auth, project: Tests/AUTH.Tests/AUTH.Tests.csproj }
+          - { name: cqrs, project: Tests/Core.Cqrs.Tests/Core.Cqrs.Tests.csproj }
+          - { name: core, project: Tests/Core.Modules.Tests/Core.Modules.Tests.csproj }
+          - { name: health, project: Tests/HealthChecks.Tests/HealthChecks.Tests.csproj }
+          - { name: language, project: Tests/Language.Tests/Language.Tests.csproj }
+          - { name: observability, project: Tests/Oservability.Tests/Oservability.Tests.csproj }
+          - { name: game, project: Tests/dcs-game/GAME.Domain.Tests/GAME.Domain.Tests.csproj }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: ${{ matrix.name == 'game' && 'recursive' || 'false' }}
+          token: ${{ matrix.name == 'game' && secrets.HRK_UI_READ_TOKEN || github.token }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.320'
+      - name: Build and test in Release
+        env:
+          PROJECT: ${{ matrix.project }}
+        run: dotnet test "$PROJECT" -c Release --logger 'trx;LogFileName=tests.trx' --results-directory "$RUNNER_TEMP/hrk-tests"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-${{ matrix.name }}
+          path: ${{ runner.temp }}/hrk-tests/*.trx
+          retention-days: 14
+          overwrite: true
+
+  frontend:
+    name: Angular
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: HrkUi
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+          token: ${{ secrets.HRK_UI_READ_TOKEN || github.token }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.x'
+          cache: npm
+          cache-dependency-path: HrkUi/package-lock.json
+      - run: npm ci
+      - run: npm run assets:check
+      - run: npm test -- --watch=false --browsers=ChromeHeadless
+      - name: Build the deployable frontend
+        run: |
+          node ../.github/scripts/frontend-release.mjs
+          npm run build -- --configuration production --output-path dist/release
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: release-frontend
+          path: HrkUi/dist/release/browser/
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+  verify-images:
+    name: Verify Docker images
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/containers.yml
+
+  integration:
+    name: Integration checks
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/integration.yml
+
+  publish:
+    name: Publish versioned images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: [backend, frontend, integration]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/containers.yml
+    with:
+      publish: true
+
+  pr-gate:
+    name: PR checks
+    if: ${{ always() && github.event_name == 'pull_request' }}
+    needs: [backend, frontend, verify-images]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require backend, frontend, and Docker checks
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          IMAGES: ${{ needs.verify-images.result }}
+        run: test "$BACKEND/$FRONTEND/$IMAGES" = success/success/success

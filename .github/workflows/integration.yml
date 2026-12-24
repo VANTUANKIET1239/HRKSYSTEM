@@ -1,0 +1,111 @@
+name: HRK integration tests
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Observability and Redis
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.320'
+      - name: Test Seq, RabbitMQ, SQL Server, and OpenTelemetry in ephemeral containers
+        env:
+          HRK_RUN_INTEGRATION: '1'
+        run: >-
+          dotnet test Tests/Oservability.Tests/Oservability.Tests.csproj -c Release
+          --logger 'trx;LogFileName=observability-docker.trx' --results-directory "$RUNNER_TEMP/hrk-tests"
+      - name: Test Language against the runner Redis service
+        if: ${{ !cancelled() }}
+        env:
+          HRK_LANGUAGE_REDIS_TESTS: '1'
+          HRK_LANGUAGE_REDIS_CONNECTION: "127.0.0.1:${{ job.services.redis.ports['6379'] }}"
+        run: >-
+          dotnet test Tests/Language.Tests/Language.Tests.csproj -c Release
+          --logger 'trx;LogFileName=language-redis.trx' --results-directory "$RUNNER_TEMP/hrk-tests"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: integration-linux
+          path: ${{ runner.temp }}/hrk-tests/*.trx
+          retention-days: 14
+          overwrite: true
+
+  localdb:
+    name: Windows LocalDB fixtures
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          submodules: recursive
+          token: ${{ secrets.HRK_UI_READ_TOKEN || github.token }}
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '9.0.320'
+      - name: Start the isolated runner LocalDB instance
+        shell: pwsh
+        run: |
+          $localDb = (Get-Command SqlLocalDB.exe -ErrorAction SilentlyContinue).Source
+          if (-not $localDb) {
+            $localDb = (Get-ChildItem "$env:ProgramFiles\Microsoft SQL Server\*\Tools\Binn\SqlLocalDB.exe" |
+              Sort-Object FullName -Descending | Select-Object -First 1).FullName
+          }
+          if (-not $localDb) { throw 'SQL Server LocalDB is not installed on the runner.' }
+          & $localDb start MSSQLLocalDB
+          if ($LASTEXITCODE -ne 0) {
+            & $localDb create MSSQLLocalDB
+            & $localDb start MSSQLLocalDB
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Could not start MSSQLLocalDB.' }
+      - name: Run SQL integration fixtures
+        shell: pwsh
+        env:
+          HRK_AUTH_SQL_TESTS: '1'
+          HRK_SQL_EXECUTOR_TESTS: '1'
+          HRK_LANGUAGE_SQL_TESTS: '1'
+          HRK_ACTIVITY_SQL_TESTS: '1'
+          HRK_SUMMON_SQL_TESTS: '1'
+        run: |
+          $projects = @(
+            'Tests/AUTH.Tests/AUTH.Tests.csproj',
+            'Tests/Core.Modules.Tests/Core.Modules.Tests.csproj',
+            'Tests/Language.Tests/Language.Tests.csproj',
+            'Tests/Oservability.Tests/Oservability.Tests.csproj',
+            'Tests/dcs-game/GAME.Domain.Tests/GAME.Domain.Tests.csproj'
+          )
+          $failed = @()
+          foreach ($project in $projects) {
+            $name = [IO.Path]::GetFileNameWithoutExtension($project)
+            dotnet test $project -c Release --logger "trx;LogFileName=$name.trx" --results-directory "$env:RUNNER_TEMP/hrk-tests"
+            if ($LASTEXITCODE -ne 0) { $failed += $name }
+          }
+          if ($failed) { throw "Failed test projects: $($failed -join ', ')" }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: integration-windows
+          path: ${{ runner.temp }}/hrk-tests/*.trx
+          retention-days: 14
+          overwrite: true
