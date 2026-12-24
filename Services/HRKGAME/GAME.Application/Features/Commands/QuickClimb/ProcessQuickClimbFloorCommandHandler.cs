@@ -89,7 +89,8 @@ public sealed class ProcessQuickClimbFloorCommandHandler(
                 if (processedJob.Status == "ERROR")
                     activity?.SetStatus(ActivityStatusCode.Error);
                 if (floorLog is not null)
-                    _logger.LogDebug("QuickClimbFloorProcessed: JobId={JobId}, PlayerId={PlayerId}, Floor={Floor}, Result={Result}, TotalTurns={TotalTurns}, DurationMs={DurationMs}, MessageId={MessageId}", jobId, processedJob.PlayerId, expectedFloor, floorLog.IsVictory ? "VICTORY" : "DEFEAT", floorLog.TotalTurns, timer.Elapsed.TotalMilliseconds, messageId);
+                    _logger.QuickClimbFloorProcessed(jobId, processedJob.PlayerId, expectedFloor,
+                        floorLog, timer.Elapsed.TotalMilliseconds, messageId);
                 LogCommittedJobEnd(processedJob, messageId);
             }
 
@@ -113,7 +114,7 @@ public sealed class ProcessQuickClimbFloorCommandHandler(
         catch (Exception exception)
         {
             activity?.SetStatus(ActivityStatusCode.Error, exception.GetType().Name);
-            _logger.LogError(exception, "Quick climb message {MessageId} failed for job {JobId} at floor {Floor}.", messageId, jobId, expectedFloor);
+            _logger.QuickClimbFloorFailed(exception, messageId, jobId, expectedFloor);
             HrkTowerQuickClimbJob? failedJob = null;
             var failureRecorded = await _runner.RunAsync(userId, async () =>
             {
@@ -147,7 +148,7 @@ public sealed class ProcessQuickClimbFloorCommandHandler(
     {
         if (job.Status is "QUEUED" or "PROCESSING")
             return;
-        _logger.LogInformation("QuickClimbEnded: JobId={JobId}, PlayerId={PlayerId}, Status={Status}, ClearedFloorsCount={ClearedFloorsCount}, TargetFloor={TargetFloor}, StopReason={StopReason}, MessageId={MessageId}", job.JobId, job.PlayerId, job.Status, job.ClearedFloorsCount, job.TargetFloor, job.StopReason, messageId);
+        _logger.QuickClimbEnded(job, messageId);
     }
 
     private async Task ProcessSingleFloorIterationAsync(HrkTowerQuickClimbJob job, CancellationToken ct)

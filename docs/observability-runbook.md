@@ -55,6 +55,20 @@ Trong Docker: Seq URL `http://seq:5341`, OTLP endpoint `http://otel-collector:43
 
 API keys/secrets dùng environment hoặc secret manager: `Seq__ApiKey`, `JwtSettings__SecretKey`, `Database__ConnectionString` (Activity vẫn hỗ trợ `ConnectionStrings__Activity` để tương thích). Không commit giá trị thật. Cấu hình Serilog MinimumLevel riêng cho Debug khi troubleshooting, không bật EF sensitive data logging. Log HTTP mặc định ghi ApiStarted/ApiEnded, chỉ ghi path, không ghi query `access_token` hay Authorization; body chỉ bật theo allowlist ở Debug. Cấu hình và vòng đời: [API logging](api-logging.md).
 
+Để giảm log gửi đến Seq, thêm danh sách tùy chọn sau vào cấu hình của host cần lọc:
+
+```json
+{
+  "Observability": {
+    "Seq": {
+      "ExcludeBelowWarning": ["ApiStarted", "QuickClimbFloorProcessed"]
+    }
+  }
+}
+```
+
+Bộ lọc chỉ áp dụng cho Seq sink do HRK cấu hình. Tên phải khớp chính xác với trường `EventName` (phân biệt hoa thường), không so theo nội dung message. Console, log không có `EventName` và log từ `Warning` trở lên vẫn giữ nguyên. Nếu không có cấu hình hoặc danh sách rỗng thì không loại event nào. Khởi động lại host sau khi đổi danh sách; bộ lọc không bật các log `Debug` đã bị mức log Serilog chặn.
+
 ## Docker local
 
 Compose bổ sung nằm ở `docker-compose.observability.yml`; không tự động bật khi dùng compose cũ. Chuẩn bị các biến trong local `.env`:
@@ -88,6 +102,8 @@ UI local: Seq `http://localhost:5340`, Jaeger `http://localhost:16686`, Promethe
 ## Tra cứu
 
 Seq: lọc `ServiceName = 'HRK.GAME'`, `CorrelationId = '...'`, `TraceId = '...'`, `MessageId = '...'` hoặc PlayerId nếu đã resolve nhân vật. UserId là tài khoản và PlayerId là nhân vật, không đổi tên thay thế cho nhau.
+
+Để theo dõi một job Quick Climb qua request và worker, lọc `ServiceName = 'HRK.GAME' and JobId = '<job-id>'`. Thêm `and EventName = 'QuickClimbEnded'` nếu chỉ cần xem kết quả cuối của job.
 
 Jaeger: chọn service và trace. CorrelationId có thể nhóm nhiều trace qua job/replay; retry tiếp tục parent có thể giữ cùng TraceId. MessageId là khóa deduplication độc lập.
 

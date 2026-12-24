@@ -45,7 +45,7 @@ public sealed class StartQuickClimbCommandHandler(
             createdPlayerId = null;
             return StartQuickClimbAsyncCore(userId, request, id => createdPlayerId = id, ct);
         }, ct);
-        _logger.Log(createdPlayerId.HasValue ? LogLevel.Information : LogLevel.Debug, "{EventName}: JobId={JobId}, UserId={UserId}, PlayerId={PlayerId}, Status={Status}, TargetFloor={TargetFloor}, DailyRunNumber={DailyRunNumber}", createdPlayerId.HasValue ? "QuickClimbJobCreated" : "QuickClimbJobReused", result.JobId, userId, createdPlayerId, result.Status, result.TargetFloor, result.DailyRunNumber);
+        _logger.QuickClimbJobStarted(result, userId, createdPlayerId);
         return result;
     }
 

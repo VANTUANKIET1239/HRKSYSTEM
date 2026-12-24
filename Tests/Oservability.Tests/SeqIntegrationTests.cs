@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
 using DotNet.Testcontainers.Builders;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Oservability;
 using Xunit;
@@ -11,6 +14,62 @@ namespace Oservability.Tests;
 [Collection("Docker")]
 public class SeqIntegrationTests
 {
+    [Fact]
+    public async Task SeqFilter_ExcludesOnlyNamedEventsBelowWarningAndLeavesConsoleUnchanged()
+    {
+        var batches = new ConcurrentQueue<string>();
+        var receiverBuilder = WebApplication.CreateBuilder();
+        receiverBuilder.WebHost.UseUrls("http://127.0.0.1:0");
+        receiverBuilder.Logging.ClearProviders();
+        receiverBuilder.Services.AddRequestDecompression();
+        await using var receiver = receiverBuilder.Build();
+        receiver.UseRequestDecompression();
+        receiver.MapPost("/{**path}", async (HttpRequest request) =>
+        {
+            using var reader = new StreamReader(request.Body);
+            batches.Enqueue(await reader.ReadToEndAsync(request.HttpContext.RequestAborted));
+            return Results.Ok(new { });
+        });
+        await receiver.StartAsync();
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Seq:ServerUrl"] = receiver.Urls.Single();
+        builder.Configuration["Observability:Seq:ExcludeBelowWarning:0"] = "ApiStarted";
+        builder.Configuration["Serilog:MinimumLevel:Default"] = "Debug";
+        builder.AddHrkObservability("SeqFilterTest");
+
+        using var console = new StringWriter();
+        var originalOut = Console.Out;
+        Console.SetOut(console);
+        try
+        {
+            // Disposing the host flushes the Serilog Seq batch before assertions.
+            await using var app = builder.Build();
+            await app.StartAsync();
+            var logger = app.Services.GetRequiredService<ILogger<SeqIntegrationTests>>();
+            logger.LogDebug("{EventName}: filter-debug-marker", "ApiStarted");
+            logger.LogInformation("{EventName}: filter-info-marker", "ApiStarted");
+            logger.LogWarning("{EventName}: keep-warning-marker", "ApiStarted");
+            logger.LogInformation("{EventName}: keep-milestone-marker", "ApiEnded");
+            logger.LogInformation("keep-unnamed-marker");
+            await app.StopAsync();
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+
+        var sent = string.Join('\n', batches);
+        Assert.DoesNotContain("filter-debug-marker", sent);
+        Assert.DoesNotContain("filter-info-marker", sent);
+        Assert.Contains("keep-warning-marker", sent);
+        Assert.Contains("keep-milestone-marker", sent);
+        Assert.Contains("keep-unnamed-marker", sent);
+        Assert.Contains("filter-debug-marker", console.ToString());
+        Assert.Contains("filter-info-marker", console.ToString());
+    }
+
     [DockerFact]
     public async Task HostLogger_SendsStructuredTraceAndCorrelationToSeqWithoutQueryTokens()
     {

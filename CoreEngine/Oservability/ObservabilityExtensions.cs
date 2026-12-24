@@ -58,7 +58,16 @@ public static partial class ObservabilityExtensions
                 .WriteTo.Console(new RenderedCompactJsonFormatter());
             var url = builder.Configuration["Seq:ServerUrl"];
             if (!string.IsNullOrWhiteSpace(url))
-                log.WriteTo.Seq(url, apiKey: builder.Configuration["Seq:ApiKey"], eventBodyLimitBytes: 262144);
+            {
+                var excludedEvents = (builder.Configuration.GetSection("Observability:Seq:ExcludeBelowWarning")
+                    .Get<string[]>() ?? []).ToHashSet(StringComparer.Ordinal);
+                log.WriteTo.Logger(seq => seq
+                    .Filter.ByExcluding(logEvent => logEvent.Level < LogEventLevel.Warning
+                        && logEvent.Properties.TryGetValue("EventName", out var property)
+                        && property is ScalarValue { Value: string eventName }
+                        && excludedEvents.Contains(eventName))
+                    .WriteTo.Seq(url, apiKey: builder.Configuration["Seq:ApiKey"], eventBodyLimitBytes: 262144));
+            }
         }, preserveStaticLogger: true);
 
         builder.Services.AddOpenTelemetry()
